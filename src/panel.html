@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Unreal Build View</title>
+  <link rel="stylesheet" href="./panel.css">
+  <script defer src="./panel.js"></script>
+</head>
+<body>
+<main>
+  <header class="top">
+    <h1>Unreal Build View</h1>
+  </header>
+  <p id="feedback" class="notice" role="status"></p>
+  <section aria-labelledby="inst-title">
+    <div class="section-head">
+      <h2 id="inst-title">Installations</h2>
+      <div class="actions">
+        <button id="setup" class="button primary" disabled>⚙ Setup</button>
+        <button id="add" class="button" disabled aria-describedby="setup-required">＋ Add installation</button>
+      </div>
+    </div>
+    <p id="setup-required" class="setup-required">Reading local installations…</p>
+    <div id="bank" class="bank"></div>
+    <article id="detail" class="detail" aria-label="Selected installation"></article>
+  </section>
+  <section aria-labelledby="queue-title">
+    <div class="section-head">
+      <h2 id="queue-title">Queue <span id="count" class="sub"></span></h2>
+      <div class="actions">
+        <button id="pause" class="button" disabled>Pause queue</button>
+        <button id="sort" class="button" disabled>Manual order</button>
+      </div>
+    </div>
+    <div id="queue" class="queue" role="list" aria-label="Waiting builds"></div>
+    <details class="rubric"><summary>Duration estimates</summary>
+      <p><b>Quick</b> up to 5 min · <b>Standard</b> up to 15 min · <b>Long</b> over 15 min.
+         Estimates use at least three comparable successful jobs, grouped by clean or incremental build and whether automation ran. They start when a worker is free. Unknown estimates stay last in both sorts.</p>
+    </details>
+    <form id="submit" class="submit">
+      <label class="field" for="workspace">Project worktree path
+        <input id="workspace" placeholder="D:\Worktrees\…" spellcheck="false" required>
+      </label>
+      <label class="check"><input id="tests" type="checkbox"> Run automation after build</label>
+      <button class="button" id="enqueue" disabled>Queue Editor build</button>
+    </form>
+  </section>
+  <section id="recent" aria-label="Recent results"></section>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><div id="dialog-body"></div></dialog>
+</body>
+</html>

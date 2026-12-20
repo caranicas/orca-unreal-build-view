@@ -1,0 +1,29 @@
+{
+  "manifestVersion": 2,
+  "id": "unreal-build-view",
+  "name": "Unreal Build View",
+  "version": "0.5.0",
+  "description": "Live Unreal build activity and a priority queue for Fractured worktrees.",
+  "engines": {
+    "orca": ">=1.4.246"
+  },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.ts",
+  "contributes": {
+    "panels": [
+      {
+        "id": "unreal-build-view",
+        "title": "Unreal Build View",
+        "icon": "blocks",
+        "entry": "src/panel.html",
+        "ui": "html"
+      }
+    ]
+  },
+  "capabilities": [
+    {
+      "kind": "storage:own"
+    }
+  ]
+}
