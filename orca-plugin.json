@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "unreal-build-view",
   "name": "Unreal Build View",
-  "version": "0.5.0",
-  "description": "Live Unreal build activity and a priority queue for Fractured worktrees.",
+  "version": "0.6.0",
+  "description": "Live Unreal Engine activity and a priority build queue on Windows.",
   "engines": {
     "orca": ">=1.4.246"
   },

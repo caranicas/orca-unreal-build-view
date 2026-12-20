@@ -11,7 +11,7 @@ main{padding:17px 14px 24px}h1{font-size:23px}.top{margin-bottom:15px}
 .button{background:var(--orca-secondary,#222a2d);color:var(--orca-secondary-foreground,var(--text))}.tile[aria-pressed=true],.drive-card.selected-drive{background:var(--mint-bg)}
 .field input,.grip,.drive-card,.source-panel,.capacity-preview{background:var(--orca-muted,#141a1d)}.field input{color:var(--text);border-color:var(--line)}
 button.danger{background:var(--red-bg);color:var(--red)}.empty{padding:12px;color:var(--muted)}.job-path{overflow-wrap:anywhere}
-.submit{display:grid;grid-template-columns:1fr auto;gap:7px 10px;align-items:center;margin-top:9px}.submit .field{grid-column:1/-1;margin:0}.submit .check{color:var(--muted);font-size:12px}.submit[hidden]{display:none}
+.submit{display:grid;grid-template-columns:1fr auto;gap:7px 10px;align-items:center;margin-top:9px}.submit .field,.submit .advanced{grid-column:1/-1;margin:0}.submit .advanced .field{margin:8px 0}.submit .field[hidden]{display:none}.submit .check{color:var(--muted);font-size:12px}.submit[hidden]{display:none}
  .adoption{display:flex;align-items:center;gap:6px;margin-top:8px;color:var(--muted);font-size:12px}.adoption input{accent-color:var(--mint)}
 #recent:not(:empty){margin-top:18px}#recent h2{margin-bottom:8px}.result{border-top:1px solid var(--line);padding:8px 0}.result summary{overflow-wrap:anywhere}
 .result summary .chip{margin-left:6px}.result .sub{display:block}.result>div{padding-left:13px}

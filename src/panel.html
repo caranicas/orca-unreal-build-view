@@ -36,14 +36,24 @@
     <div id="queue" class="queue" role="list" aria-label="Waiting builds"></div>
     <details class="rubric"><summary>Duration estimates</summary>
       <p><b>Quick</b> up to 5 min · <b>Standard</b> up to 15 min · <b>Long</b> over 15 min.
-         Estimates use at least three comparable successful jobs, grouped by clean or incremental build and whether automation ran. They start when a worker is free. Unknown estimates stay last in both sorts.</p>
+         Estimates use at least three successful jobs in the same workspace with matching build settings and automation selection. They start when a worker is free. Unknown estimates stay last in both sorts.</p>
     </details>
     <form id="submit" class="submit">
-      <label class="field" for="workspace">Project worktree path
-        <input id="workspace" placeholder="D:\Worktrees\…" spellcheck="false" required>
+      <label class="field" for="workspace">Project folder or .uproject
+        <input id="workspace" placeholder="D:\Projects\Example\Example.uproject" spellcheck="false" required>
       </label>
       <label class="check"><input id="tests" type="checkbox"> Run automation after build</label>
       <button class="button" id="enqueue" disabled>Queue Editor build</button>
+      <label class="field" for="test-filter" id="test-options" hidden>Automation test name, prefix, or group
+        <input id="test-filter" placeholder="Example.Smoke" spellcheck="false">
+      </label>
+      <details class="rubric advanced">
+        <summary>Advanced build options</summary>
+        <label class="field" for="editor-target">Editor target override
+          <input id="editor-target" placeholder="Auto-detect" spellcheck="false">
+        </label>
+        <label class="check"><input id="project-scripts" type="checkbox"> Use this project’s PowerShell build and test scripts</label>
+      </details>
     </form>
   </section>
   <section id="recent" aria-label="Recent results"></section>

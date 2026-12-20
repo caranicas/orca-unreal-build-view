@@ -46,7 +46,7 @@ test('runs the two requested stages and records the final result', async () => {
 
 
 test('identifies external workspaces from Unreal project arguments', () => {
-  const project = 'D:/Some Worktree/FracturedConsciousness.uproject'
+  const project = 'D:/Some Worktree/Example.uproject'
   assert.equal(workspaceFromCommand('dotnet UBT.dll "-Project=' + project + '" -WaitMutex'),
     'D:/Some Worktree')
   assert.equal(workspaceFromCommand('UnrealEditor-Cmd.exe "' + project + '" -NullRHI'),

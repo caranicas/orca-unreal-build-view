@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
-import { basename, dirname, isAbsolute, join } from 'node:path'
+import { mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Engine, Job, ManagedEngine, Setup, Snapshot, SortMode } from './protocol.ts'
 import { buildProgress } from './progress.ts'
@@ -8,6 +8,7 @@ import { engines, installRoots, key, launch, processes, secondaryRoot, type Proc
 
 import { checkSetup, copyEngine, ownedEngine, previewDestination, registerExisting, removeEngine, suggestion, volumes } from './installations.ts'
 import { estimate, queuedJobs } from './schedule.ts'
+import { resolveProject } from './projects.ts'
 
 type Queue = { paused: boolean; jobs: Job[]; sort?: SortMode }
 type Registry = { setup?: Setup; managed: ManagedEngine[] }
@@ -150,19 +151,10 @@ export default function activate(orca: OrcaWorkerApi): void {
   }
 
   orca.panels.handle('build.view', () => serial(async () => { await tick(); return snapshot() }))
-  orca.panels.handle('build.enqueue', ({ project, tests }) => serial(async () => {
-    if (typeof project !== 'string' || !isAbsolute(project) || typeof tests !== 'boolean') {
-      throw new Error('Enter an absolute path to a Fractured worktree.')
-    }
-    project = realpathSync(project)
-    const files = ['FracturedConsciousness.uproject', 'Tools/Build.ps1']
-    if (tests) files.push('Tools/Test.ps1')
-    if (!files.every(file => statSync(join(project, file), { throwIfNoEntry: false })?.isFile())) {
-      throw new Error('Choose a Fractured worktree with the requested project scripts.')
-    }
-    queue.jobs.push({ id: randomUUID(), project, tests, state: 'queued', done: 0, queuedAt: Date.now(),
-      kind:existsSync(join(project,'Binaries','Win64','UnrealEditor-FracturedConsciousness.dll')) ? 'incremental' : 'clean',
-      detail: basename(project) })
+  orca.panels.handle('build.enqueue', input => serial(async () => {
+    const { project, plan, kind } = resolveProject(input)
+    queue.jobs.push({ id:randomUUID(), project, plan, kind, tests:input.tests,
+      state:'queued', done:0, queuedAt:Date.now() })
     await save()
     lastScan = 0
     await tick()

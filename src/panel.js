@@ -174,9 +174,25 @@ $('bank').onclick=event=>{
   renderInstallations(); tickAges();
   $('bank').querySelector('[aria-pressed=true]')?.focus({preventScroll:true});
 };
+function updateBuildOptions(){
+  const scripts=$('project-scripts').checked;
+  const needsFilter=$('tests').checked && !scripts;
+  $('test-options').hidden=!needsFilter;
+  $('test-filter').required=needsFilter;
+  $('test-filter').disabled=!needsFilter;
+  $('editor-target').disabled=scripts;
+}
+$('tests').onchange=updateBuildOptions;
+$('project-scripts').onchange=updateBuildOptions;
+updateBuildOptions();
 $('submit').onsubmit=async event=>{
   event.preventDefault();
-  if(await action('build.enqueue',{project:$('workspace').value.trim(),tests:$('tests').checked},'Build queued.')) $('workspace').value='';
+  const input={
+    project:$('workspace').value.trim(), tests:$('tests').checked,
+    target:$('editor-target').value.trim(), testFilter:$('test-filter').value.trim(),
+    useProjectScripts:$('project-scripts').checked
+  };
+  if(await action('build.enqueue',input,'Build queued.')) $('workspace').value='';
 };
 $('pause').onclick=()=>action('build.pause',{paused:!state.paused});
 $('sort').onclick=()=>action('build.sort',{mode:state.sort==='shortest'?'longest':'shortest'});

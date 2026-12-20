@@ -3,10 +3,24 @@ export type SortMode = 'manual' | 'shortest' | 'longest'
 export type Setup = { source: string; managedRoot: string }
 export type Volume = { drive: string; free: number; total: number }
 export type ManagedEngine = { id: string; root: string; state: 'copying' | 'ready' | 'removing' | 'failed'; detail?: string }
+export type EnqueueInput = {
+  project: string
+  tests: boolean
+  target?: string
+  testFilter?: string
+  useProjectScripts?: boolean
+}
+export type LaunchPlan = {
+  projectFile: string
+  editorTarget: string
+  useProjectScripts: boolean
+  testFilter?: string
+}
 export type Job = {
   id: string
   project: string
   tests: boolean
+  plan?: LaunchPlan
   state: 'queued' | 'running' | 'passed' | 'failed'
   kind?: 'clean' | 'incremental'
   estimate?: {low:number; high:number; minutes:number; samples:number}
@@ -41,7 +55,7 @@ export type Snapshot = {
 declare module 'orca' {
   interface PluginRequests {
     'build.view': { output: Snapshot }
-    'build.enqueue': { input: { project: string; tests: boolean }; output: Snapshot }
+    'build.enqueue': { input: EnqueueInput; output: Snapshot }
     'build.reorder': { input: { id: string; before: string | null }; output: Snapshot }
     'build.move': { input: { id: string; move: 'remove' }; output: Snapshot }
     'build.sort': { input: { mode: SortMode }; output: Snapshot }

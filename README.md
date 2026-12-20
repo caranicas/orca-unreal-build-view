@@ -1,50 +1,47 @@
 # Unreal Build View
 
-Unreal Build View is a Windows plugin for [Orca](https://www.onorca.dev/) that shows local Unreal Engine 5.8 activity and manages a build queue for [Fractured Consciousness](https://github.com/caranicas/FracturedConsciousness) worktrees. Click an installation to see its workspace, current build or test step, elapsed time, and compiler progress when available.
+Unreal Build View is an Orca plugin for Windows. It monitors local Unreal Engine activity and queues Editor builds and automation for UE 5.8 projects. Select an engine to see its workspace, current step, elapsed time, and any build progress Unreal reports.
 
-![Unreal Build View showing three installations, an active Editor build, four waiting workspaces, and a recent result](docs/screenshots/dashboard.png)
+![Unreal Build View showing three installations, an active Editor build, and a queue of example workspaces](docs/screenshots/dashboard.png)
 
 *The screenshots use fictional workspaces, build data, paths, and drive capacity.*
 
 ## Install
 
-Use Orca 1.4.246 or later on a Windows host with Unreal Engine 5.8 installed. In a terminal on that host, run:
+Use Orca 1.4.246 or later on a Windows host with Unreal Engine 5.8. For C++ builds, install the toolchain required by your Unreal project.
 
 ```powershell
 orca plugin install caranicas/orca-unreal-build-view --json
 ```
 
-Orca will show the plugin's permissions and give you an approval command. Review those permissions before approving. The plugin uses a trusted worker to read local Unreal processes and logs, run build scripts, and manage engine copies you create or register.
+Orca will show the permissions and give you an approval command. The trusted worker reads local processes and logs, runs build jobs, and manages engine copies you create or register. Open **Unreal Build View** using the stacked-blocks icon above Orca’s right sidebar.
 
-Open **Unreal Build View** by clicking its stacked-blocks icon in the toolbar above Orca’s right sidebar.
+## Set up installations
 
-## Set up the installations
+1. Open **Setup** to review existing installations and drive capacity.
+2. Choose an existing UE 5.8 install as the source and a default folder for future copies, such as `D:\Unreal Engines`. Save setup to enable **Add installation**.
+3. To add a copy, check the destination and space estimate in **Add installation**, then select **Copy installation**.
 
-1. Open **Setup**. Review the Unreal installations and the free and total space on each drive.
-2. Select a source engine by entering the path of an existing Unreal Engine 5.8 install. You can use your normal Epic Games install.
-3. Choose the default folder for future copies, such as `D:\Unreal Engines`, and select **Save setup**. **Add installation** becomes available and **Setup** changes to **Edit setup**.
-4. Open **Add installation**. Confirm the proposed destination or choose another folder. The dialog shows the current free space, the estimated 30 GiB copy size, and estimated free space after the copy.
+![Setup showing existing UE 5.8 installations, drive capacity, and the source and destination fields](docs/screenshots/setup.png)
 
-![Installation setup showing existing UE 5.8 copies, drive capacity, the source engine and the default destination](docs/screenshots/setup.png)
+![Add installation showing the source, destination, and free space before and after the copy](docs/screenshots/add-installation.png)
 
-![Add installation dialog showing the source engine, destination folder and a before-and-after space estimate](docs/screenshots/add-installation.png)
-
-Managed copies have their own Unreal paths and keep the engine’s native locks. Keep Orca open while a copy or removal is running. To remove a managed copy, select its tile while it is idle, choose **Remove installation**, and confirm the path. If Setup finds a pre-existing copy at the supported secondary path, you can explicitly register it for management there. Saving a new default folder applies to future copies.
+Keep Orca open during copies or removals. To remove an idle managed copy, select its tile, choose **Remove installation**, and confirm the path. Saving a different default folder applies to future copies. Another engine path enables a separate native build lock, while both builds still share the host’s CPU, memory, and storage.
 
 ## Queue builds
 
-1. Enter the absolute path to a Fractured worktree. Select **Run automation after build** if you want the project’s automation suite to follow the Editor build.
-2. Select **Queue Editor build**. On a new profile the queue starts paused. Use **Resume queue** to dispatch jobs.
-3. Drag a grip to reorder waiting jobs. The sort button switches from **Manual order** to **Shortest first**, then alternates between shortest and longest. A focused grip also supports Up, Down, Home, and End.
-4. Select an installation tile to follow the current job. Open results below the queue to see completed build and test steps and their log paths.
+1. Enter the absolute path to a project’s `.uproject` file or a folder containing one. For a folder with several projects, enter the exact descriptor path.
+2. Select **Queue Editor build**. The plugin builds a Development Editor target with UnrealBuildTool, using the standard engine batch script and native locks. It detects standard Editor targets and uses the prebuilt Editor target for content-only projects. For a custom target, expand **Advanced build options** and enter its name.
+3. Optionally enable automation and enter a test name, prefix, or `Group:Name`. The runner retains Unreal’s report and flags failures, incomplete runs, and empty results.
+4. Use **Resume queue** if it is paused. Drag a waiting item by its grip to reorder it. The sort button switches from **Manual order** to **Shortest first**, then alternates shortest and longest. A focused grip supports Up, Down, Home, and End.
 
-Estimates use at least three successful jobs with comparable build and automation steps. They describe execution time once a worker is free. Jobs without estimates stay at the bottom of either duration sort. A second installation gives a build another engine path, while jobs still share the host’s CPU, memory, and storage.
+Duration estimates use comparable successful jobs with the same workspace, target, build kind, and test selection. Jobs without enough history stay last in either sort. Builds launched outside the plugin can show progress when the worker can match an Unreal log to a live workspace and process.
 
-The plugin can also show builds launched outside the queue. Progress appears when it can match Unreal’s build log to a live process and workspace. Use the plugin queue for reordering, test checklists, and retained results.
+### Optional project scripts
+
+If you have a custom build workflow, enable **Use this project’s PowerShell build and test scripts** under **Advanced build options**. The project must provide `Tools/Build.ps1` accepting `-UnrealRoot`. If automation is enabled, `Tools/Test.ps1` must also accept `-UnrealRoot`, `-Port`, and `-ReportDirectory`. Scripts should raise a terminating error on failure or return a nonzero exit code. Only use scripts from worktrees you trust.
 
 ## Development
-
-Run these from the repository folder. The tests exercise queue ordering, progress attribution, and copy/removal using temporary fixtures.
 
 ```powershell
 orca plugin validate . --json

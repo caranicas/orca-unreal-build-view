@@ -134,9 +134,56 @@ export function engines(roots: string[], rows: Process[]): Engine[] {
   })
 }
 
+function stageCommands(job: Job, home: string, port: number) {
+  const plan = job.plan
+  const report = psString(join(home,'report'))
+  if (!plan || plan.useProjectScripts) {
+    return {
+      build: [
+        '$global:LASTEXITCODE = 0',
+        "& (Join-Path $project 'Tools/Build.ps1') -UnrealRoot $engine *>> $buildLog",
+        'if ($LASTEXITCODE -ne 0) { throw "Project build script exited with code $LASTEXITCODE." }'
+      ].join('\n'),
+      test: [
+        '$global:LASTEXITCODE = 0',
+        "& (Join-Path $project 'Tools/Test.ps1') -UnrealRoot $engine -Port "+port+" -ReportDirectory "+report+" *>> $buildLog",
+        'if ($LASTEXITCODE -ne 0) { throw "Project test script exited with code $LASTEXITCODE." }'
+      ].join('\n')
+    }
+  }
+  const build = [
+    "$build = Join-Path $engine 'Engine/Build/BatchFiles/Build.bat'",
+    "$projectArg = "+psString('-Project='+plan.projectFile),
+    "$ubtLog = "+psString('-Log='+join(home,'ubt.log')),
+    "& $build "+psString(plan.editorTarget)+" Win64 Development $projectArg -WaitMutex -NoHotReloadFromIDE $ubtLog *>> $buildLog",
+    'if ($LASTEXITCODE -ne 0) { throw "UnrealBuildTool exited with code $LASTEXITCODE." }'
+  ].join('\n')
+  const test = [
+    "$editor = Join-Path $engine 'Engine/Binaries/Win64/UnrealEditor-Cmd.exe'",
+    '$uproject = '+psString(plan.projectFile),
+    '$automation = '+psString('-ExecCmds=Automation RunTests '+(plan.testFilter ?? '')),
+    '$report = '+report,
+    '$testLog = '+psString('-abslog='+join(home,'automation.log')),
+    '$profile = '+psString('-UserDir='+join(home,'Profile')),
+    'New-Item -ItemType Directory -Path $report | Out-Null',
+    '& $editor $uproject -unattended -nop4 -nosplash $automation "-TestExit=Automation Test Queue Empty" "-ReportExportPath=$report" $testLog $profile *>> $buildLog',
+    'if ($LASTEXITCODE -ne 0) { throw "Unreal automation exited with code $LASTEXITCODE." }',
+    "$reportFile = Join-Path $report 'index.json'",
+    'if (!(Test-Path -LiteralPath $reportFile -PathType Leaf)) { throw "Unreal did not write an automation report." }',
+    '$summary = Get-Content -LiteralPath $reportFile -Raw | ConvertFrom-Json',
+    '$counts = @("succeeded", "succeededWithWarnings", "failed", "notRun", "inProcess")',
+    'if (@($counts | Where-Object { $null -eq $summary.$_ -or $summary.$_ -isnot [int] -or $summary.$_ -lt 0 }).Count -gt 0) { throw "Unreal wrote an invalid automation report." }',
+    '$passed = $summary.succeeded + $summary.succeededWithWarnings',
+    'if ($summary.failed -or $summary.notRun -or $summary.inProcess -or !$passed) { throw "Automation incomplete: $passed passed, $($summary.failed) failed, $($summary.notRun) not run, $($summary.inProcess) in progress." }',
+    '$detail = "$passed automation tests passed ($($summary.succeededWithWarnings) with warnings)"'
+  ].join('\n')
+  return {build,test}
+}
+
 export function launch(job: Job, home: string, port: number) {
   const output = join(home, 'build.log')
   const status = join(home, 'status.json')
+  const commands = stageCommands(job, home, port)
   const script = `
 $ErrorActionPreference = 'Stop'
 $project = ${psString(job.project)}
@@ -144,6 +191,7 @@ $engine = ${psString(job.root!)}
 $buildLog = ${psString(output)}
 $statusPath = ${psString(status)}
 $done = 0
+$detail = 'Completed'
 function Set-Result([string]$state, [string]$detail) {
     @{state=$state;done=$done;detail=$detail;updatedAt=[DateTimeOffset]::Now.ToUnixTimeMilliseconds()} |
         ConvertTo-Json -Compress | Set-Content -LiteralPath "$statusPath.new" -Encoding UTF8
@@ -153,17 +201,18 @@ function Set-Result([string]$state, [string]$detail) {
 try {
     Set-Location -LiteralPath $project
     Set-Result 'running' 'Building Editor'
-    & (Join-Path $project 'Tools/Build.ps1') -UnrealRoot $engine *>> $buildLog
+    ${commands.build}
     $done = 1
     ${job.tests ? `
     Set-Result 'running' 'Running automation'
-    & (Join-Path $project 'Tools/Test.ps1') -UnrealRoot $engine -Port ${port} -ReportDirectory ${psString(join(home, 'report'))} *>> $buildLog
+    ${commands.test}
     $done = 2
     ` : ''}
-    Set-Result 'passed' 'Completed'
+    Set-Result 'passed' $detail
 } catch {
     $_ | Out-String | Add-Content -LiteralPath $buildLog
     Set-Result 'failed' $_.Exception.Message
+    exit 1
 }`
   const bootstrap = openSync(join(home, 'runner.log'), 'a')
   try {
