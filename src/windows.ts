@@ -57,19 +57,20 @@ export type Process = {
 export type HostSample = { processes: Process[]; disks: DiskCounter[] }
 
 /** One PowerShell call per tick reads Unreal processes and raw PhysicalDisk idle counters. */
-export function sample(): Promise<HostSample> {
+export function sample(disks = true): Promise<HostSample> {
   const script = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $rows = Get-CimInstance Win32_Process -Filter "Name = 'dotnet.exe' OR Name = 'cmd.exe' OR Name = 'powershell.exe' OR Name = 'pwsh.exe' OR Name LIKE 'UnrealEditor%.exe' OR Name = 'UnrealBuildTool.exe' OR Name = 'AutomationTool.exe'" |
     Select-Object ProcessId, ParentProcessId, Name, CommandLine, ExecutablePath, @{n='Since';e={([datetimeoffset]$_.CreationDate).ToUnixTimeMilliseconds()}}
 $disks = @()
-try {
-    $disks = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk |
+if ($${disks ? 'true' : 'false'}) { try {
+    # A short timeout keeps a slow counter provider from stalling process monitoring.
+    $disks = @(Get-CimInstance Win32_PerfRawData_PerfDisk_PhysicalDisk -OperationTimeoutSec 2 |
         Select-Object @{n='name';e={$_.Name}}, @{n='idle';e={[double]$_.PercentIdleTime}}, @{n='stamp';e={[double]$_.Timestamp_Sys100NS}})
 } catch {
     # Without disk counters the queue starts jobs as before.
-}
+} }
 ConvertTo-Json -InputObject @{ processes = @($rows); disks = $disks } -Compress -Depth 3
 `
   return new Promise((resolve, reject) => {
@@ -83,7 +84,7 @@ ConvertTo-Json -InputObject @{ processes = @($rows); disks = $disks } -Compress 
   })
 }
 
-export const processes = async (): Promise<Process[]> => (await sample()).processes
+export const processes = async (): Promise<Process[]> => (await sample(false)).processes
 
 export function canBuild(root: string): boolean {
   try {

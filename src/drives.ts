@@ -18,6 +18,8 @@ export const OUTSIDE_LOAD_CAP_MS = 20 * 60000
 
 /** Turns two raw counter readings per disk into time-stamped busy intervals. */
 export function record(history: DiskHistory, counters: DiskCounter[], now: number): void {
+  // An empty read is a failed query, not a host without disks. Keep the window it would erase.
+  if (!counters.length) return
   const seen = new Set<string>()
   for (const counter of counters) {
     if (/^_total$/i.test(counter.name)) continue
@@ -68,24 +70,25 @@ export function diskOf(drive: string, disks: Iterable<string>): string | undefin
 // cannot see it yet. Treat its drive as taken for this long after the start.
 export const SETTLE_MS = 30000
 
-export type Hold = { drive: string; since: number }
+export type Hold = { drive: string }
 type Started = { disks: string[]; startedAt: number }
 
-/** Decides, once per dispatch pass, which queued jobs wait for a saturated drive. */
+/** Decides which queued jobs wait for a saturated drive. One instance lives for the worker. */
 export class DriveGate {
   readonly history: DiskHistory = new Map()
+  // Shown holds and outside-load clocks persist until a check clears them or the job leaves the queue,
+  // so a pass where every engine is busy, or another job takes the free engine, does not reset them.
   private holds = new Map<string, Hold>()
-  private next = new Map<string, Hold>()
+  private clocks = new Map<string, Map<string, number>>()
+  private overrides = new Set<string>()
+  // Drive letters depend only on the path and its junctions, so they are cached for the worker's life.
   private drives = new Map<string, string | undefined>()
   private running: Started[] = []
   private now = 0
 
   constructor(private readonly resolve: (path: string) => string = realpathSync.native) {}
 
-  record(counters: DiskCounter[], now: number): void {
-    record(this.history, counters, now)
-    this.drives.clear()
-  }
+  record(counters: DiskCounter[], now: number): void { record(this.history, counters, now) }
 
   /** The disk identity for a path: its PhysicalDisk instance, or its letter without counters. */
   private disk(path: string): { drive: string; disk: string } | undefined {
@@ -94,10 +97,12 @@ export class DriveGate {
     return drive ? { drive, disk: diskOf(drive, this.history.keys()) ?? drive } : undefined
   }
 
-  /** Starts a dispatch pass with the queue's running jobs and the paths each one uses. */
-  begin(now: number, running: { paths: string[]; startedAt: number }[]): void {
+  /** Starts a dispatch pass with the queue's waiting job ids and its running jobs' paths. */
+  begin(now: number, queued: string[], running: { paths: string[]; startedAt: number }[]): void {
     this.now = now
-    this.next = new Map()
+    const waiting = new Set(queued)
+    for (const map of [this.holds, this.clocks]) for (const id of map.keys()) if (!waiting.has(id)) map.delete(id)
+    for (const id of this.overrides) if (!waiting.has(id)) this.overrides.delete(id)
     this.running = running.map(job => this.started(job.paths, job.startedAt))
   }
 
@@ -106,29 +111,42 @@ export class DriveGate {
   }
 
   /** Records a job started during this pass so the next free engine sees its drive as taken. */
-  start(paths: string[]): void { this.running.push(this.started(paths, this.now)) }
+  start(id: string, paths: string[]): void {
+    this.holds.delete(id)
+    this.clocks.delete(id)
+    this.running.push(this.started(paths, this.now))
+  }
+
+  /** Lets a waiting job start at its next check despite a saturated drive. Not persisted. */
+  force(id: string): void { this.overrides.add(id) }
 
   /** The hold for a job on an engine root, or undefined when the job may start now. */
-  check(job: { id: string; project: string; force?: boolean }, root: string): Hold | undefined {
-    if (job.force) return undefined
-    for (const path of [job.project, root]) {
+  check(id: string, project: string, root: string): Hold | undefined {
+    if (this.overrides.delete(id)) { this.holds.delete(id); return undefined }
+    const clocks = this.clocks.get(id) ?? new Map<string, number>()
+    this.clocks.set(id, clocks)
+    for (const path of [project, root]) {
       const target = this.disk(path)
       if (!target) continue
       const own = this.running.filter(item => item.disks.includes(target.disk))
       const settling = own.some(item => this.now - item.startedAt < SETTLE_MS)
-      if (!settling && !saturated(this.history, target.disk, this.now)) continue
-      // Load from this queue's own build ends with that build, so only outside load runs the cap.
-      const since = own.length ? this.now : this.holds.get(job.id)?.since ?? this.now
-      if (!own.length && this.now - since >= OUTSIDE_LOAD_CAP_MS) continue
-      const hold = { drive: target.drive, since }
-      this.next.set(job.id, hold)
+      if (!settling && !saturated(this.history, target.disk, this.now)) { clocks.delete(target.disk); continue }
+      if (own.length) {
+        // Load from this queue's own build ends with that build, so it never runs the cap.
+        clocks.delete(target.disk)
+      } else {
+        const since = clocks.get(target.disk) ?? this.now
+        clocks.set(target.disk, since)
+        if (this.now - since >= OUTSIDE_LOAD_CAP_MS) continue
+      }
+      const hold = { drive: target.drive }
+      this.holds.set(id, hold)
       return hold
     }
+    this.holds.delete(id)
     return undefined
   }
 
-  /** Ends the pass. Jobs not held in this pass lose their hold and cap clock. */
-  end(): void { this.holds = this.next }
-  clear(): void { this.holds = new Map(); this.next = new Map() }
+  clear(): void { this.holds.clear(); this.clocks.clear(); this.overrides.clear() }
   hold(id: string): Hold | undefined { return this.holds.get(id) }
 }

@@ -33,10 +33,8 @@ export type Job = {
   progress?: BuildProgress
   detail?: string
   output?: string
-  /** Set by the user to start this job even while its drive is saturated. */
-  force?: boolean
-  /** Snapshot only: the saturated drive holding this job and when the hold began. */
-  hold?: { drive: string; since: number }
+  /** Snapshot only: the saturated drive holding this job. */
+  hold?: { drive: string }
 }
 export type Engine = {
   root: string

@@ -125,7 +125,8 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (changed) await save()
 
     if (queue.paused) { gate.clear(); return }
-    gate.begin(Date.now(), queue.jobs.filter(job => job.state === 'running')
+    gate.begin(Date.now(), queue.jobs.filter(job => job.state === 'queued').map(job => job.id),
+      queue.jobs.filter(job => job.state === 'running')
       .map(job => ({ paths: [job.project, job.root!], startedAt: job.startedAt! })))
     for (const [index, engine] of installations.entries()) {
       if (!engine.ready || !engine.canBuild || engine.activity.length ||
@@ -134,10 +135,9 @@ export default function activate(orca: OrcaWorkerApi): void {
       const job = queuedJobs(queue.jobs, queue.sort ?? 'manual').find(candidate =>
         !rows.some(row => key(row.CommandLine ?? '').includes(key(candidate.project) + '\\')) &&
         !queue.jobs.some(active => active.state === 'running' && key(active.project) === key(candidate.project)) &&
-        !gate.check(candidate, engine.root))
+        !gate.check(candidate.id, candidate.project, engine.root))
       if (!job) continue
-      gate.start([job.project, engine.root])
-      delete job.force
+      gate.start(job.id, [job.project, engine.root])
       const home = join(process.env.LOCALAPPDATA!, 'Orca Unreal Build View', 'jobs', job.id)
       mkdirSync(home, { recursive: true })
       Object.assign(job, { root: engine.root, state: 'running', startedAt: Date.now(),
@@ -158,7 +158,6 @@ export default function activate(orca: OrcaWorkerApi): void {
       }
       await save()
     }
-    gate.end()
   }
 
   orca.panels.handle('build.view', () => serial(async () => { await tick(); return snapshot() }))
@@ -206,8 +205,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   orca.panels.handle('build.start', ({ id }) => serial(async () => {
     const job = queue.jobs.find(item => item.id === id && item.state === 'queued')
     if (!job) throw new Error('This job is no longer waiting.')
-    job.force = true
-    await save()
+    gate.force(id)
     lastScan = 0
     await tick()
     return snapshot()

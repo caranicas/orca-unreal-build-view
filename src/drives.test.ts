@@ -50,47 +50,86 @@ test('holds for sustained saturation but not for a short burst', () => {
   assert.equal(saturated(calmed, '1 D:', now), false, 'releases once the last 15 s calm down')
 })
 
-test('holds a job on a saturated drive, honours Start now, and caps outside load', () => {
+test('keeps the window when one counter read comes back empty', () => {
+  const history: DiskHistory = new Map()
+  const now = feed(history, { '1 D:': [1, 1, 1, 1, 1] })
+  record(history, [], now + 3000)
+  assert.equal(saturated(history, '1 D:', now + 3000), true)
+})
+
+test('holds a job on a saturated drive and lets Start now through once', () => {
   const gate = new DriveGate(resolve)
-  const job = { id: 'a', project: 'C:\\Users\\Dev\\Desktop\\Game' }
-  let now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D: E:': [1, 1, 1, 1, 1] })
-  gate.begin(now, [])
-  assert.deepEqual(gate.check(job, 'C:\\Engines\\UE_5.8'), { drive: 'D:', since: now })
-  assert.equal(gate.check({ ...job, force: true }, 'C:\\Engines\\UE_5.8'), undefined)
-  gate.end()
-  assert.deepEqual(gate.hold('a'), { drive: 'D:', since: now })
-  const since = now
-
+  const project = 'C:\\Users\\Dev\\Desktop\\Game'
+  const now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D: E:': [1, 1, 1, 1, 1] })
+  gate.begin(now, ['a', 'b'], [])
+  assert.deepEqual(gate.check('a', project, 'C:\\Engines\\UE_5.8'), { drive: 'D:' })
+  assert.deepEqual(gate.hold('a'), { drive: 'D:' })
   // An engine on the busy disk holds a project on a calm one.
-  assert.equal(gate.check({ id: 'b', project: 'C:\\Projects\\Other' }, 'E:\\Engines\\UE_5.8')?.drive, 'E:')
+  assert.deepEqual(gate.check('b', 'C:\\Projects\\Other', 'E:\\Engines\\UE_5.8'), { drive: 'E:' })
 
-  // Outside load keeps the original hold time, then the cap lets the job start.
-  now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D: E:': [1, 1, 1, 1, 1] }, since + OUTSIDE_LOAD_CAP_MS - 15000)
-  gate.begin(now, [])
-  assert.equal(gate.check(job, 'C:\\Engines\\UE_5.8'), undefined)
-  gate.end()
+  gate.force('a')
+  assert.equal(gate.check('a', project, 'C:\\Engines\\UE_5.8'), undefined)
+  assert.equal(gate.hold('a'), undefined)
+  assert.deepEqual(gate.check('a', project, 'C:\\Engines\\UE_5.8'), { drive: 'D:' }, 'the override is used once')
+})
+
+test('caps outside load even when some passes skip the job', () => {
+  const gate = new DriveGate(resolve)
+  const project = 'D:\\Game'
+  let now = feed(gate, { '1 D:': [1, 1, 1, 1, 1] })
+  gate.begin(now, ['a'], [])
+  assert.deepEqual(gate.check('a', project, 'C:\\UE_5.8'), { drive: 'D:' })
+
+  // Passes with no free engine never check the job; its hold and clock carry over.
+  const end = now + OUTSIDE_LOAD_CAP_MS
+  while (now < end - 15000) {
+    now = feed(gate, { '1 D:': [1, 1, 1, 1, 1] }, now)
+    gate.begin(now, ['a'], [])
+    assert.deepEqual(gate.hold('a'), { drive: 'D:' })
+  }
+  now = feed(gate, { '1 D:': [1, 1, 1, 1, 1] }, end - 15000)
+  gate.begin(now, ['a'], [])
+  assert.equal(gate.check('a', project, 'C:\\UE_5.8'), undefined)
+
+  // Leaving the queue drops the hold.
+  gate.begin(now, [], [])
   assert.equal(gate.hold('a'), undefined)
 })
 
-test('waits for the queue’s own build on the same disk without a cap', () => {
+test('waits for the queue’s own build without a cap or resetting another disk’s clock', () => {
   const gate = new DriveGate(resolve)
-  const job = { id: 'a', project: 'D:\\Worktrees\\Second' }
-  let now = feed(gate, { '1 D:': [0, 0, 0, 0, 0] })
-  gate.begin(now, [])
-  assert.equal(gate.check(job, 'C:\\UE_5.8'), undefined)
+  const project = 'D:\\Worktrees\\Second'
+  let now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D:': [0, 0, 0, 0, 0] })
+  gate.begin(now, ['a'], [])
+  assert.equal(gate.check('a', project, 'C:\\UE_5.8'), undefined)
   // A build started earlier in the same pass takes the drive before the counters show it.
-  gate.start(['D:\\Worktrees\\First', 'C:\\UE_5.8'])
-  assert.equal(gate.check(job, 'C:\\UE_5.8')?.drive, 'D:')
-  gate.end()
+  gate.start('first', ['D:\\Worktrees\\First', 'C:\\UE_5.8'])
+  assert.deepEqual(gate.check('a', project, 'C:\\UE_5.8'), { drive: 'D:' })
 
-  // Long after the start, the running build keeps the disk saturated; the hold never ages.
-  now = feed(gate, { '1 D:': [1, 1, 1, 1, 1] }, now + OUTSIDE_LOAD_CAP_MS)
-  gate.begin(now, [{ paths: ['D:\\Worktrees\\First', 'C:\\UE_5.8'], startedAt: now - OUTSIDE_LOAD_CAP_MS * 2 }])
-  assert.deepEqual(gate.check(job, 'C:\\UE_5.8'), { drive: 'D:', since: now })
-  gate.end()
+  // Long after the start, the running build keeps the disk saturated; the hold never ages out.
+  now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D:': [1, 1, 1, 1, 1] }, now + OUTSIDE_LOAD_CAP_MS)
+  gate.begin(now, ['a'], [{ paths: ['D:\\Worktrees\\First', 'C:\\UE_5.8'], startedAt: now - OUTSIDE_LOAD_CAP_MS * 2 }])
+  assert.deepEqual(gate.check('a', project, 'C:\\UE_5.8'), { drive: 'D:' })
 
   // When the build has calmed after its settle period, the job starts.
-  now = feed(gate, { '1 D:': [0, 0, 0, 0, 0] }, now)
-  gate.begin(now, [{ paths: ['D:\\Worktrees\\First', 'C:\\UE_5.8'], startedAt: now - SETTLE_MS }])
-  assert.equal(gate.check(job, 'C:\\UE_5.8'), undefined)
+  now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D:': [0, 0, 0, 0, 0] }, now)
+  gate.begin(now, ['a'], [{ paths: ['D:\\Worktrees\\First', 'C:\\UE_5.8'], startedAt: now - SETTLE_MS }])
+  assert.equal(gate.check('a', project, 'C:\\UE_5.8'), undefined)
+})
+
+test('keeps the outside-load clock per disk', () => {
+  const gate = new DriveGate(resolve)
+  // The project disk is checked first, so the queue's own build there must not restart the engine disk's clock.
+  const project = 'C:\\Game'
+  const engine = 'D:\\UE_5.8'
+  let now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D:': [1, 1, 1, 1, 1] })
+  gate.begin(now, ['a'], [])
+  assert.deepEqual(gate.check('a', project, engine), { drive: 'D:' })
+  // Most of the cap later, the queue's own build fills C: while outside load continues on D:.
+  now = feed(gate, { '0 C:': [1, 1, 1, 1, 1], '1 D:': [1, 1, 1, 1, 1] }, now + OUTSIDE_LOAD_CAP_MS - 30000)
+  gate.begin(now, ['a'], [{ paths: ['C:\\Other', 'E:\\UE'], startedAt: now - SETTLE_MS * 4 }])
+  assert.deepEqual(gate.check('a', project, engine), { drive: 'C:' })
+  now = feed(gate, { '0 C:': [0, 0, 0, 0, 0], '1 D:': [1, 1, 1, 1, 1] }, now)
+  gate.begin(now, ['a'], [])
+  assert.equal(gate.check('a', project, engine), undefined, 'the D: clock kept running')
 })
