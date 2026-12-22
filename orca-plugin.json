@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "unreal-build-view",
   "name": "Unreal Build View",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Live Unreal Engine activity and a priority build queue on Windows.",
   "engines": {
     "orca": ">=1.4.246"

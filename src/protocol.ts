@@ -33,6 +33,10 @@ export type Job = {
   progress?: BuildProgress
   detail?: string
   output?: string
+  /** Set by the user to start this job even while its drive is saturated. */
+  force?: boolean
+  /** Snapshot only: the saturated drive holding this job and when the hold began. */
+  hold?: { drive: string; since: number }
 }
 export type Engine = {
   root: string
@@ -57,6 +61,7 @@ declare module 'orca' {
     'build.view': { output: Snapshot }
     'build.enqueue': { input: EnqueueInput; output: Snapshot }
     'build.reorder': { input: { id: string; before: string | null }; output: Snapshot }
+    'build.start': { input: { id: string }; output: Snapshot }
     'build.move': { input: { id: string; move: 'remove' }; output: Snapshot }
     'build.sort': { input: { mode: SortMode }; output: Snapshot }
     'build.pause': { input: { paused: boolean }; output: Snapshot }
