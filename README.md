@@ -35,6 +35,12 @@ Keep Orca open during copies or removals. To remove an idle managed copy, select
 3. Optionally enable automation and enter a test name, prefix, or `Group:Name`. The runner retains Unreal’s report and flags failures, incomplete runs, and empty results.
 4. Use **Resume queue** if it is paused. Drag a waiting item by its grip to reorder it. The sort button switches from **Manual order** to **Shortest first**, then alternates shortest and longest. A focused grip supports Up, Down, Home, and End.
 
+### Busy drives
+
+Two heavy jobs on one spinning disk slow each other far more than twice. Before starting a job, the queue finds the physical disk that holds its project and the one that holds the engine, following junctions. If either disk has been at least 85% busy for most of the last 15 seconds, the job waits and its row shows **Waiting for D:**. A job the queue has just started also counts for 30 seconds, so a second build on the same disk does not start before the first one shows up in the counters. Jobs on other disks can start meanwhile.
+
+Select ▶ on a waiting row to start it anyway. When the load comes from outside the queue, such as an open Editor, a checkout or a backup, a job starts after 20 minutes of waiting. When it comes from the queue's own build on that disk, the job waits for that build to finish.
+
 Duration estimates use comparable successful jobs with the same workspace, target, build kind, and test selection. Jobs without enough history stay last in either sort. Builds launched outside the plugin can show progress when the worker can match an Unreal log to a live workspace and process.
 
 ### Optional project scripts

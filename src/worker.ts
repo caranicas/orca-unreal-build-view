@@ -4,7 +4,8 @@ import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Engine, Job, ManagedEngine, Setup, Snapshot, SortMode } from './protocol.ts'
 import { buildProgress } from './progress.ts'
-import { engines, installRoots, key, launch, processes, secondaryRoot, type Process } from './windows.ts'
+import { engines, installRoots, key, launch, processes, sample, secondaryRoot, type Process } from './windows.ts'
+import { DriveGate } from './drives.ts'
 
 import { checkSetup, copyEngine, ownedEngine, previewDestination, registerExisting, removeEngine, suggestion, volumes } from './installations.ts'
 import { estimate, queuedJobs } from './schedule.ts'
@@ -23,6 +24,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let monitorError: string | undefined
   let lastScan = 0
   let pending: Promise<unknown> = Promise.resolve()
+  const gate = new DriveGate()
 
   function serial<T>(action: () => Promise<T>): Promise<T> {
     const result = pending.then(async () => {
@@ -73,7 +75,8 @@ export default function activate(orca: OrcaWorkerApi): void {
       const progress = job.state === 'running' && job.done === 0 && job.output
         ? buildProgress(job.output) : undefined
       const duration = job.state==='queued' ? estimate(job,queue.jobs) : undefined
-      return { ...job, ...(progress?{progress}:{}), ...(duration?{estimate:duration}:{}) }
+      const hold = job.state==='queued' ? gate.hold(job.id) : undefined
+      return { ...job, ...(progress?{progress}:{}), ...(duration?{estimate:duration}:{}), ...(hold?{hold}:{}) }
     }), paused: queue.paused, sort:queue.sort ?? 'manual',
     ...(registry.setup ? { setup:registry.setup, suggested:suggestion(registry.setup,roots()) } : {}),
     ...(monitorError ? { monitorError } : {})
@@ -83,7 +86,9 @@ export default function activate(orca: OrcaWorkerApi): void {
     if (Date.now() - lastScan < 3000) return
     lastScan = Date.now()
     try {
-      rows = await processes()
+      const host = await sample()
+      rows = host.processes
+      gate.record(host.disks, Date.now())
       installations = engines(roots(), rows)
       monitorError = undefined
     } catch (error) {
@@ -119,15 +124,20 @@ export default function activate(orca: OrcaWorkerApi): void {
     }
     if (changed) await save()
 
-    if (queue.paused) return
+    if (queue.paused) { gate.clear(); return }
+    gate.begin(Date.now(), queue.jobs.filter(job => job.state === 'queued').map(job => job.id),
+      queue.jobs.filter(job => job.state === 'running')
+      .map(job => ({ paths: [job.project, job.root!], startedAt: job.startedAt! })))
     for (const [index, engine] of installations.entries()) {
       if (!engine.ready || !engine.canBuild || engine.activity.length ||
           registry.managed.some(item=>key(item.root)===key(engine.root) && item.state!=='ready') ||
           queue.jobs.some(job => job.state === 'running' && key(job.root!) === key(engine.root))) continue
       const job = queuedJobs(queue.jobs, queue.sort ?? 'manual').find(candidate =>
         !rows.some(row => key(row.CommandLine ?? '').includes(key(candidate.project) + '\\')) &&
-        !queue.jobs.some(active => active.state === 'running' && key(active.project) === key(candidate.project)))
+        !queue.jobs.some(active => active.state === 'running' && key(active.project) === key(candidate.project)) &&
+        !gate.check(candidate.id, candidate.project, engine.root))
       if (!job) continue
+      gate.start(job.id, [job.project, engine.root])
       const home = join(process.env.LOCALAPPDATA!, 'Orca Unreal Build View', 'jobs', job.id)
       mkdirSync(home, { recursive: true })
       Object.assign(job, { root: engine.root, state: 'running', startedAt: Date.now(),
@@ -191,6 +201,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     const jobs = queue.jobs.filter(job => job.state === 'queued')
     if (move !== 'remove' || !jobs.some(job=>job.id===id)) throw new Error('This job is no longer waiting.')
     return saveOrder(jobs.filter(job=>job.id!==id))
+  }))
+  orca.panels.handle('build.start', ({ id }) => serial(async () => {
+    const job = queue.jobs.find(item => item.id === id && item.state === 'queued')
+    if (!job) throw new Error('This job is no longer waiting.')
+    gate.force(id)
+    lastScan = 0
+    await tick()
+    return snapshot()
   }))
   orca.panels.handle('build.sort', ({ mode }) => serial(async () => {
     if (!['manual','shortest','longest'].includes(mode)) throw new Error('Invalid sort order.')

@@ -53,3 +53,15 @@ test('identifies external workspaces from Unreal project arguments', () => {
     'D:/Some Worktree')
   assert.equal(workspaceFromCommand('dotnet UBT.dll -Help'), undefined)
 })
+
+test('Start now accepts a waiting job without saving an override', async () => {
+  const host = mockHost({ storage: { queue: { paused: true,
+    jobs: [{ id: 'held', state: 'queued', project: 'D:/Held', tests: false, done: 0, queuedAt: 1 }] } } })
+  const worker = await mountWorker(main, { host })
+  try {
+    await worker.request('build.start', { id: 'held' })
+    const storage = host.data().storage as { queue: { jobs: Job[] } }
+    assert.equal('force' in storage.queue.jobs[0], false)
+    await assert.rejects(worker.request('build.start', { id: 'missing' }), /no longer waiting/)
+  } finally { await worker.deactivate() }
+})

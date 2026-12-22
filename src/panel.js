@@ -141,9 +141,10 @@ function renderQueue(){
   setMarkup('queue',queued.map((job,index)=>
     '<div class="queue-row" role="listitem" data-row="'+index+'" data-id="'+escapeHtml(job.id)+'"><span class="rank">'+(index+1)+'</span>'+
     '<div class="job"><strong>'+escapeHtml(nameOf(job.project))+'</strong><small>'+
-    (job.kind==='clean'?'Clean ':job.kind==='incremental'?'Incremental ':'')+'Editor build'+(job.tests?' + automation':'')+'</small></div>'+
+    (job.kind==='clean'?'Clean ':job.kind==='incremental'?'Incremental ':'')+'Editor build'+(job.tests?' + automation':'')+(job.hold?' · Waiting for '+escapeHtml(job.hold.drive):'')+'</small></div>'+
     eta(job)+'<button class="grip" data-grip="'+index+'" title="Drag to reorder · Arrow keys to move" aria-label="Reorder '+escapeHtml(nameOf(job.project))+ '" >⠿</button>'+
-    '<button class="cancel-job" data-cancel="'+escapeHtml(job.id)+'" aria-label="Remove '+escapeHtml(nameOf(job.project))+' from queue" title="Remove from queue" >×</button></div>').join('')||
+    (job.hold?'<button class="row-action" data-start="'+escapeHtml(job.id)+'" aria-label="Start '+escapeHtml(nameOf(job.project))+' now">▶</button>':'')+
+    '<button class="row-action" data-cancel="'+escapeHtml(job.id)+'" aria-label="Remove '+escapeHtml(nameOf(job.project))+' from queue" title="Remove from queue" >×</button></div>').join('')||
     '<p class="empty">No waiting builds.</p>');
   const results=state.jobs.filter(job=>job.finishedAt).sort((a,b)=>b.finishedAt-a.finishedAt).slice(0,6);
   setMarkup('recent',results.length?'<h2>Recent results</h2>'+results.map(job=>
@@ -197,6 +198,8 @@ $('submit').onsubmit=async event=>{
 $('pause').onclick=()=>action('build.pause',{paused:!state.paused});
 $('sort').onclick=()=>action('build.sort',{mode:state.sort==='shortest'?'longest':'shortest'});
 $('queue').onclick=event=>{
+  const start=event.target.closest('[data-start]');
+  if(start) void action('build.start',{id:start.dataset.start});
   const button=event.target.closest('[data-cancel]');
   if(button) void action('build.move',{id:button.dataset.cancel,move:'remove'},'Removed from the queue.');
 };
