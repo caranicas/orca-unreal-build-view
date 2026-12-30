@@ -1,7 +1,7 @@
 import { assert, mockHost, mountWorker, test } from 'orca/testing'
-import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import * as main from './worker.ts'
 import { launch, workspaceFromCommand } from './windows.ts'
 import type { Job } from './protocol.ts'
@@ -20,6 +20,62 @@ test('reorders persisted waiting jobs without touching a running job', async () 
     const changed = host.data().storage as { queue: { jobs: Job[] } }
     assert.deepEqual(changed.queue.jobs.map(job => job.id), ['running', 'first', 'last'])
   } finally { await worker.deactivate() }
+})
+
+test('dispatch skips an unavailable association and uses the selected descriptor for both stages', async () => {
+  const parent = realpathSync(tmpdir())
+  const home = mkdtempSync(join(parent, 'orca-ue-dispatch-'))
+  const worker = await mountWorker(main)
+  const saved = new Map(['LOCALAPPDATA', 'ProgramFiles', 'ProgramData'].map(name => [name, process.env[name]]))
+  try {
+    for (const name of saved.keys()) process.env[name] = home
+    const root = (minor: number) => join(home, 'Epic Games', 'UE_5.' + minor)
+    for (const minor of [8, 9]) {
+      for (const file of ['Build/BatchFiles/Build.bat', 'Binaries/DotNET/UnrealBuildTool/UnrealBuildTool.dll',
+        'Binaries/Win64/UnrealEditor-Cmd.exe', 'Build/Build.version']) {
+        const path = join(root(minor), 'Engine', file)
+        mkdirSync(dirname(path), { recursive: true })
+        writeFileSync(path, JSON.stringify({ MajorVersion: 5, MinorVersion: minor }))
+      }
+    }
+    const missing = join(home, 'Missing.uproject')
+    const project = join(home, 'Chosen.uproject')
+    const setup = { source: root(9), managedRoot: join(home, 'Copies') }
+    await assert.rejects(worker.request('build.setup', { ...setup, registerSecondary: root(8) }), /secondary copy/)
+    const configured = await worker.request('build.setup', setup)
+    assert.equal(configured.suggested, join(setup.managedRoot, 'UE_5.9-01'))
+    assert.deepEqual(configured.engines.map(e => e.root), [root(8), root(9)])
+    writeFileSync(missing, '{"EngineAssociation":"5.10"}')
+    writeFileSync(project, '{"EngineAssociation":"5.8"}')
+    mkdirSync(join(home, 'Tools'))
+    for (const stage of ['Build', 'Test']) {
+      writeFileSync(join(home, 'Tools', stage + '.ps1'),
+        'param($UnrealRoot, $Port, $ReportDirectory)\n[IO.File]::WriteAllText((Join-Path $PSScriptRoot "' + stage + '.txt"), $UnrealRoot)')
+    }
+    const paused = await worker.request('build.enqueue', { project: missing, tests: false })
+    assert.match(paused.jobs[0].detail ?? '', /5\.10/)
+    await worker.request('build.enqueue', { project, tests: true, useProjectScripts: true })
+    writeFileSync(project, '\uFEFF{"EngineAssociation":"5.9"}')
+    const started = await worker.request('build.pause', { paused: false })
+    assert.equal(started.jobs.find(job => job.plan?.projectFile === missing)?.state, 'queued')
+    const running = started.jobs.find(job => job.state === 'running')
+    assert.equal(running?.root, root(9), started.monitorError)
+    const status = join(dirname(running!.output!), 'status.json')
+    for (let i = 0; i < 100; i++) {
+      if (existsSync(status) && JSON.parse(readFileSync(status, 'utf8').replace(/^\uFEFF/, '')).state !== 'running') break
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    const result = await worker.request('build.pause', { paused: true })
+    assert.equal(result.jobs.find(job => job.id === running!.id)?.state, 'passed')
+    for (const stage of ['Build', 'Test']) assert.equal(readFileSync(join(home, 'Tools', stage + '.txt'), 'utf8'), root(9))
+  } finally {
+    await worker.deactivate()
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    if (dirname(realpathSync(home)) === parent) rmSync(home, { recursive: true, force: true })
+  }
 })
 
 test('runs the two requested stages and records the final result', async () => {

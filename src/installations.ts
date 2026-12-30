@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statfsSy
 import { rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, parse } from 'node:path'
 import type { ManagedEngine, Setup, Volume } from './protocol.ts'
-import { canBuild, endpointsReady, key } from './windows.ts'
+import { canBuild, endpointsReady, engineVersion, key } from './windows.ts'
 
 const marker = '.orca-unreal-build-view.json'
 const gib = 1024 ** 3
@@ -38,7 +38,7 @@ export function verifiedAncestor(path: string): string {
 
 export function checkSetup(input: Setup): Setup {
   const source = realpathSync(localFolder(input.source))
-  if (!endpointsReady(source) || !canBuild(source)) throw new Error('Select a complete Unreal Engine 5.8 installation.')
+  if (!endpointsReady(source) || !canBuild(source)) throw new Error('Select a complete Unreal Engine installation.')
   const managedRoot = localFolder(input.managedRoot)
   verifiedAncestor(managedRoot)
   if (key(managedRoot) === key(source) || key(managedRoot).startsWith(key(source) + '\\')) {
@@ -74,10 +74,12 @@ export function previewDestination(setup: Setup, input: unknown, roots: string[]
 }
 
 export function suggestion(setup: Setup, roots: string[]) {
+  const version = engineVersion(setup.source)?.split('.').slice(0, 2).join('.')
+  if (!version) return undefined
   let index = 1
   let root = ''
   do {
-    root = join(setup.managedRoot, 'UE_5.8-' + String(index++).padStart(2, '0'))
+    root = join(setup.managedRoot, 'UE_' + version + '-' + String(index++).padStart(2, '0'))
   } while (existsSync(root) || roots.some(other => key(other) === key(root)))
   return root
 }

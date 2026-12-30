@@ -141,7 +141,8 @@ function renderQueue(){
   setMarkup('queue',queued.map((job,index)=>
     '<div class="queue-row" role="listitem" data-row="'+index+'" data-id="'+escapeHtml(job.id)+'"><span class="rank">'+(index+1)+'</span>'+
     '<div class="job"><strong>'+escapeHtml(nameOf(job.project))+'</strong><small>'+
-    (job.kind==='clean'?'Clean ':job.kind==='incremental'?'Incremental ':'')+'Editor build'+(job.tests?' + automation':'')+(job.hold?' · Waiting for '+escapeHtml(job.hold.drive):'')+'</small></div>'+
+    (job.kind==='clean'?'Clean ':job.kind==='incremental'?'Incremental ':'')+'Editor build'+(job.tests?' + automation':'')+
+    (job.detail?' · '+escapeHtml(job.detail):job.hold?' · Waiting for '+escapeHtml(job.hold.drive):'')+'</small></div>'+
     eta(job)+'<button class="grip" data-grip="'+index+'" title="Drag to reorder · Arrow keys to move" aria-label="Reorder '+escapeHtml(nameOf(job.project))+ '" >⠿</button>'+
     (job.hold?'<button class="row-action" data-start="'+escapeHtml(job.id)+'" aria-label="Start '+escapeHtml(nameOf(job.project))+' now">▶</button>':'')+
     '<button class="row-action" data-cancel="'+escapeHtml(job.id)+'" aria-label="Remove '+escapeHtml(nameOf(job.project))+' from queue" title="Remove from queue" >×</button></div>').join('')||
@@ -285,20 +286,32 @@ function capacityBar(volume, after, label) {
 }
 $('setup').onclick=async ()=>{
   if(!state)return;
-  const ready=state.engines.filter(engine=>engine.ready&&engine.canBuild);
+  const ready=state.engines.filter(engine=>engine.ready&&engine.canBuild&&(!engine.managed||engine.managed.state==='ready'));
+  const secondary=ready.filter(e=>e.canRegister);
   const driveRoot=volume=>volume.drive+'\\Unreal Engines';
-  const source=state.setup?.source ?? ready[0]?.root ?? '';
+  const source=ready.find(e=>e.root===state.setup?.source)?.root ?? ready.find(e=>e.root===selected)?.root ?? ready[0]?.root ?? '';
   modal(state.setup?'Edit installation setup':'Installation setup','⚙','Choose a source and default location for future copies.',
     '<section class="modal-section"><h4>Existing installations</h4><div class="discovery">'+
-    (ready.map(e=>'<div class="discovery-row"><div><strong>'+escapeHtml(nameOf(e.root))+'</strong><small class="install-path">'+escapeHtml(e.root)+'</small></div>'+
-    chip(e.managed?'Managed copy':'Existing install',e.managed?'mint':'grey')+'</div>').join('')||'<p class="empty">No complete UE 5.8 installations detected.</p>')+
-    '</div>'+(ready.some(e=>e.canRegister)?'<label class="adoption"><input id="manage-secondary" type="checkbox"> Manage the existing secondary copy in Orca</label>':'')+'</section><section class="modal-section"><h4>Drives on this PC</h4><div id="setup-drives" class="drive-grid"><p class="sub">Reading drives…</p></div></section>'+
+    (ready.map(e=>'<label class="discovery-row"><input type="radio" name="copy-source" value="'+escapeHtml(e.root)+'" aria-label="Copy from '+escapeHtml(e.root)+'">'+
+    '<div><strong>'+escapeHtml(nameOf(e.root))+'</strong><small class="install-path">'+escapeHtml(e.root)+'</small></div>'+
+    chip(e.managed?'Managed copy':'Existing install',e.managed?'mint':'grey')+'</label>').join('')||'<p class="empty">No complete Unreal Engine installations detected.</p>')+
+    '</div>'+(secondary.length?'<label class="adoption">Manage in Orca<select id="manage-secondary"><option value="">None</option>'+
+      secondary.map(e=>'<option value="'+escapeHtml(e.root)+'">'+escapeHtml(nameOf(e.root))+'</option>').join('')+'</select></label>':'')+
+    '</section><section class="modal-section"><h4>Drives on this PC</h4><div id="setup-drives" class="drive-grid"><p class="sub">Reading drives…</p></div></section>'+
     '<label class="field" for="source">Source for future copies<input id="source" spellcheck="false"></label>'+
     '<label class="field" for="managed">Default folder for managed copies<input id="managed" spellcheck="false"></label>'+
     '<small>The default applies to future copies.</small>','Save setup');
   $('source').value=source;
+  const choices=$('dialog').querySelectorAll('[name="copy-source"]');
+  for(const choice of choices){
+    choice.checked=choice.value===source;
+    choice.onchange=()=>{ $('source').value=choice.value; };
+  }
+  $('source').oninput=()=>{
+    for(const choice of choices) choice.checked=choice.value.toLowerCase()===$('source').value.trim().toLowerCase();
+  };
   $('managed').value=state.setup?.managedRoot ?? '';
-  $('confirm').onclick=()=>modalAction('build.setup',{source:$('source').value,managedRoot:$('managed').value,registerSecondary:!!$('manage-secondary')?.checked},'Installation setup saved.');
+  $('confirm').onclick=()=>modalAction('build.setup',{source:$('source').value,managedRoot:$('managed').value,registerSecondary:$('manage-secondary')?.value ?? ''},'Installation setup saved.');
   const target=$('setup-drives');
   try {
     const drives=await request('build.volumes');
@@ -316,7 +329,7 @@ $('setup').onclick=async ()=>{
 };
 $('add').onclick=()=>{
   if(!state?.setup)return;
-  modal('Add UE 5.8 installation','＋','Make a separate copy of the engine for another build.',
+  modal('Add installation','＋','Make a separate copy of the engine for another build.',
     '<div class="source-panel"><span class="eyelabel">Copy from</span><strong class="install-path">'+escapeHtml(state.setup.source)+'</strong></div>'+
     '<label class="field" for="destination">Destination folder<input id="destination" spellcheck="false"></label>'+
     '<div id="remaining" class="capacity-preview" aria-live="polite"></div>','Copy installation');

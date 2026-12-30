@@ -2,7 +2,7 @@ import { assert, test } from 'orca/testing'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { resolveProject } from './projects.ts'
+import { projectAssociation, resolveProject } from './projects.ts'
 
 function workspace(testCase: (folder:string)=>void) {
   const parent=realpathSync(tmpdir())
@@ -32,4 +32,18 @@ test('accepts content-only projects and keeps script adapters opt-in', () => wor
   writeFileSync(join(folder,'Tools','Build.ps1'),'')
   assert.equal(resolveProject({project:folder,tests:false,useProjectScripts:true}).plan.useProjectScripts,true)
   assert.equal(resolveProject({project:folder,tests:false}).plan.useProjectScripts,false)
+}))
+
+test('reads the association of legacy queued projects and rejects unreadable descriptors', () => workspace(folder=>{
+  const file = join(folder, 'Example.uproject')
+  writeFileSync(file, '{"EngineAssociation":"5.8"}')
+  assert.equal(projectAssociation(folder), '5.8')
+  for (const contents of ['{}', '{"EngineAssociation":""}']) {
+    writeFileSync(file, contents)
+    assert.equal(projectAssociation(folder), '')
+  }
+  for (const contents of ['{', '{"EngineAssociation":5.9}']) {
+    writeFileSync(file, contents)
+    assert.throws(() => resolveProject({project:file, tests:false}), /descriptor/)
+  }
 }))

@@ -1,8 +1,28 @@
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join } from 'node:path'
-import type { EnqueueInput, LaunchPlan } from './protocol.ts'
+import type { Engine, EnqueueInput, LaunchPlan } from './protocol.ts'
 
 const isFile = (path: string) => !!statSync(path,{throwIfNoEntry:false})?.isFile()
+
+export function projectAssociation(project: string, file = singleProjectFile(project)): string {
+  let descriptor
+  try { descriptor = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) }
+  catch { throw new Error('Cannot read the Unreal project descriptor.') }
+  if (!descriptor || typeof descriptor !== 'object' || Array.isArray(descriptor) ||
+      (descriptor.EngineAssociation !== undefined && typeof descriptor.EngineAssociation !== 'string')) {
+    throw new Error('Invalid Unreal project descriptor or EngineAssociation.')
+  }
+  return descriptor.EngineAssociation?.trim() ?? ''
+}
+
+export function matchesEngine(engine: Engine, association: string): boolean {
+  if (!association) return true
+  const release = association.replace(/^UE_/i, '')
+  if (/^\d+\.\d+(?:\.\d+)?$/.test(release)) {
+    return engine.version === release || !!engine.version?.startsWith(release + '.')
+  }
+  return engine.identifiers.some(id => id.toLowerCase() === association.toLowerCase())
+}
 
 export function resolveProject(input: EnqueueInput): { project: string; plan: LaunchPlan; kind: 'clean' | 'incremental' } {
   if (typeof input.project!=='string' || !isAbsolute(input.project) || typeof input.tests!=='boolean') {
@@ -14,6 +34,7 @@ export function resolveProject(input: EnqueueInput): { project: string; plan: La
   if (extname(projectFile).toLowerCase()!=='.uproject' || !isFile(projectFile)) {
     throw new Error('Choose an Unreal .uproject file.')
   }
+  projectAssociation(project, projectFile)
   const scripts = input.useProjectScripts === true
   if (scripts) {
     if (!isFile(join(project,'Tools/Build.ps1')) || (input.tests && !isFile(join(project,'Tools/Test.ps1')))) {

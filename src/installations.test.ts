@@ -2,7 +2,8 @@ import { assert, test } from 'orca/testing'
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { checkSetup, copyEngine, ownedEngine, previewDestination, removeEngine } from './installations.ts'
+import { checkSetup, copyEngine, ownedEngine, previewDestination, removeEngine, suggestion } from './installations.ts'
+import { engineVersion } from './windows.ts'
 import { estimate, queuedJobs } from './schedule.ts'
 import type { Job, ManagedEngine } from './protocol.ts'
 
@@ -19,14 +20,17 @@ test('copies a fixture to a distinct destination and removes only its owned engi
     ]) {
       const relative=join(source,file)
       mkdirSync(dirname(relative),{recursive:true})
-      writeFileSync(relative,'{"MajorVersion":5,"MinorVersion":8}')
+      writeFileSync(relative,'{"MajorVersion":5,"MinorVersion":9,"PatchVersion":1}')
     }
     const setup = checkSetup({source, managedRoot:join(scratch,'new')})
-    const install:ManagedEngine={id:'fixture',root:join(setup.managedRoot,'UE_5.8-01'),state:'copying'}
+    const install:ManagedEngine={id:'fixture',root:join(setup.managedRoot,'UE_5.9-01'),state:'copying'}
+    assert.equal(suggestion(setup,[source]),install.root)
+    assert.equal(suggestion(setup,[install.root]),join(setup.managedRoot,'UE_5.9-02'))
     assert.equal(previewDestination(setup,install.root,[source]).root,install.root)
     assert.throws(()=>previewDestination(setup,join(source,'embedded'),[source]))
     await assert.rejects(removeEngine({...install,root:source}))
     await copyEngine(source,install)
+    assert.equal(engineVersion(install.root),'5.9.1')
     assert.ok(ownedEngine(install))
     assert.ok(existsSync(join(install.root,'Engine','Build','Build.version')))
     await removeEngine(install)
