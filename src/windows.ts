@@ -34,20 +34,21 @@ function parseJson(text: string) {
   catch { return undefined }
 }
 
-type CustomEngine = { root: string; identifiers: string[] }
+export type CustomEngine = { root: string; identifiers: string[] }
 export function customEngines(local = process.env.LOCALAPPDATA): CustomEngine[] {
   if (!local) return []
   const items = parseJson(optionalFile(join(local, 'com.epicgames.eglv2', 'ue', 'custom-engines.json')))
   if (!Array.isArray(items)) return []
   return items.flatMap(item => {
-    const root = typeof item === 'string' ? item : item?.dir ?? item?.path ?? item?.root ?? item?.enginePath ?? item?.installLocation
+    const root = typeof item === 'string' ? item :
+      item?.dir ?? item?.path ?? item?.root ?? item?.enginePath ?? item?.engineRoot ?? item?.installLocation
     if (typeof root !== 'string' || !isAbsolute(root)) return []
-    const identifiers = [item.id, item.identifier, item.name, item.installationId].filter(id => typeof id === 'string' && id)
+    const identifiers = [item.id, item.identifier, item.name, item.engineId, item.installationId].filter(id => typeof id === 'string' && id)
     return [{ root, identifiers }]
   })
 }
 
-export function installRoots(env = process.env, custom = customEngines(env.LOCALAPPDATA)): string[] {
+export function installRoots(env = process.env, custom = customEngines(env.LOCALAPPDATA), source?: string): string[] {
   const roots = new Map<string, string>()
   const add = (root: unknown) => {
     if (typeof root === 'string' && isAbsolute(root) && !roots.has(key(root))) roots.set(key(root), root)
@@ -79,6 +80,7 @@ export function installRoots(env = process.env, custom = customEngines(env.LOCAL
   }
   folders(join(env.ProgramFiles ?? 'C:\\Program Files', 'Epic Games'), /^UE_/i).forEach(fallback)
   secondaryRoots(env.LOCALAPPDATA).forEach(fallback)
+  if (source) fallback(source)
   return [...roots.values()]
 }
 
@@ -91,7 +93,7 @@ export type Process = {
   Since: number
 }
 
-export type HostSample = { processes: Process[]; disks: DiskCounter[] }
+export type HostSample = { processes: Process[]; disks: DiskCounter[]; registrations: CustomEngine[] }
 
 /** One PowerShell call per tick reads Unreal processes and raw PhysicalDisk idle counters. */
 export function sample(disks = true): Promise<HostSample> {
@@ -108,14 +110,23 @@ if ($${disks ? 'true' : 'false'}) { try {
 } catch {
     # Without disk counters the queue starts jobs as before.
 } }
-ConvertTo-Json -InputObject @{ processes = @($rows); disks = $disks } -Compress -Depth 3
+# A custom engine may have only a path in the launcher and a project identifier in the registry.
+$registrations = @()
+try {
+    $builds = Get-Item -LiteralPath 'HKCU:\\Software\\Epic Games\\Unreal Engine\\Builds'
+    $registrations = @(foreach ($id in $builds.GetValueNames()) {
+        $root = $builds.GetValue($id)
+        if ($id -and $root -is [string]) { @{root=$root; identifiers=@($id)} }
+    })
+} catch { }
+ConvertTo-Json -InputObject @{ processes = @($rows); disks = $disks; registrations = $registrations } -Compress -Depth 4
 `
   return new Promise((resolve, reject) => {
     execFile(powershell, args(script), { windowsHide: true, timeout: 7500 }, (error, stdout) => {
       if (error) return reject(new Error('Windows process monitoring is unavailable. Dispatch is paused.'))
       try {
         const parsed = JSON.parse(stdout.replace(/^\uFEFF/, '').trim())
-        resolve({ processes: parsed.processes ?? [], disks: parsed.disks ?? [] })
+        resolve({ processes: parsed.processes ?? [], disks: parsed.disks ?? [], registrations: parsed.registrations ?? [] })
       } catch { reject(new Error('Windows returned an unreadable process snapshot. Dispatch is paused.')) }
     })
   })

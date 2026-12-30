@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import type { OrcaWorkerApi } from 'orca/worker'
 import type { Engine, Job, ManagedEngine, Setup, Snapshot, SortMode } from './protocol.ts'
 import { buildProgress } from './progress.ts'
-import { customEngines, engines, installRoots, key, launch, processes, sample, secondaryRoots, type Process } from './windows.ts'
+import { customEngines, engines, installRoots, key, launch, processes, sample, secondaryRoots, type CustomEngine, type Process } from './windows.ts'
 import { DriveGate } from './drives.ts'
 
 import { checkSetup, copyEngine, ownedEngine, previewDestination, registerExisting, removeEngine, suggestion, volumes } from './installations.ts'
@@ -20,6 +20,7 @@ export default function activate(orca: OrcaWorkerApi): void {
   let registry: Registry = { managed:[] }
   let ready = false
   let rows: Process[] = []
+  let registrations: CustomEngine[] = []
   let installations: Engine[] = []
   const waiting = new Map<string, string>()
   let monitorError: string | undefined
@@ -54,15 +55,15 @@ export default function activate(orca: OrcaWorkerApi): void {
     scan()
   }
   const roots = (custom = customEngines()) => [...new Map([
-    ...installRoots(process.env, custom), ...(registry.setup ? [registry.setup.source] : []),
+    ...installRoots(process.env, custom, registry.setup?.source),
     ...registry.managed.map(engine=>engine.root)
   ].map(root=>[key(root),root])).values()]
   function scan() {
     const custom = customEngines()
     const secondary = new Set(secondaryRoots().map(key))
-    installations = engines(roots(custom), rows, custom).map(engine => {
+    installations = engines(roots(custom), rows, [...custom, ...registrations]).map(engine => {
       const managed = registry.managed.find(item=>key(item.root)===key(engine.root))
-      if (managed) return {...engine, managed, identifiers: managed.identifiers ?? engine.identifiers}
+      if (managed) return {...engine, managed, identifiers: [...engine.identifiers, ...(managed.identifiers ?? [])]}
       return secondary.has(key(engine.root)) && engine.ready && engine.canBuild
         ? {...engine,canRegister:true} : engine
     })
@@ -95,14 +96,14 @@ export default function activate(orca: OrcaWorkerApi): void {
     try {
       const host = await sample()
       rows = host.processes
+      registrations = host.registrations
       gate.record(host.disks, Date.now())
-      scan()
       monitorError = undefined
     } catch (error) {
       monitorError = (error as Error).message
-      scan()
-      return
     }
+    scan()
+    if (monitorError) return
     let changed = false
     const running = queue.jobs.filter(job => job.state === 'running')
     for (const job of running) {

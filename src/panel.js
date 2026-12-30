@@ -292,16 +292,24 @@ $('setup').onclick=async ()=>{
   const source=ready.find(e=>e.root===state.setup?.source)?.root ?? ready.find(e=>e.root===selected)?.root ?? ready[0]?.root ?? '';
   modal(state.setup?'Edit installation setup':'Installation setup','⚙','Choose a source and default location for future copies.',
     '<section class="modal-section"><h4>Existing installations</h4><div class="discovery">'+
-    (ready.map(e=>'<div class="discovery-row"><div><strong>'+escapeHtml(nameOf(e.root))+'</strong><small class="install-path">'+escapeHtml(e.root)+'</small></div>'+
-    chip(e.managed?'Managed copy':'Existing install',e.managed?'mint':'grey')+'</div>').join('')||'<p class="empty">No complete Unreal Engine installations detected.</p>')+
+    (ready.map(e=>'<label class="discovery-row"><input type="radio" name="copy-source" value="'+escapeHtml(e.root)+'" aria-label="Copy from '+escapeHtml(e.root)+'">'+
+    '<div><strong>'+escapeHtml(nameOf(e.root))+'</strong><small class="install-path">'+escapeHtml(e.root)+'</small></div>'+
+    chip(e.managed?'Managed copy':'Existing install',e.managed?'mint':'grey')+'</label>').join('')||'<p class="empty">No complete Unreal Engine installations detected.</p>')+
     '</div>'+(secondary.length?'<label class="adoption">Manage in Orca<select id="manage-secondary"><option value="">None</option>'+
       secondary.map(e=>'<option value="'+escapeHtml(e.root)+'">'+escapeHtml(nameOf(e.root))+'</option>').join('')+'</select></label>':'')+
     '</section><section class="modal-section"><h4>Drives on this PC</h4><div id="setup-drives" class="drive-grid"><p class="sub">Reading drives…</p></div></section>'+
-    '<label class="field" for="source">Source for future copies<input id="source" list="sources" spellcheck="false"></label>'+
-    '<datalist id="sources">'+ready.map(e=>'<option value="'+escapeHtml(e.root)+'"></option>').join('')+'</datalist>'+
+    '<label class="field" for="source">Source for future copies<input id="source" spellcheck="false"></label>'+
     '<label class="field" for="managed">Default folder for managed copies<input id="managed" spellcheck="false"></label>'+
     '<small>The default applies to future copies.</small>','Save setup');
   $('source').value=source;
+  const choices=$('dialog').querySelectorAll('[name="copy-source"]');
+  for(const choice of choices){
+    choice.checked=choice.value===source;
+    choice.onchange=()=>{ $('source').value=choice.value; };
+  }
+  $('source').oninput=()=>{
+    for(const choice of choices) choice.checked=choice.value.toLowerCase()===$('source').value.trim().toLowerCase();
+  };
   $('managed').value=state.setup?.managedRoot ?? '';
   $('confirm').onclick=()=>modalAction('build.setup',{source:$('source').value,managedRoot:$('managed').value,registerSecondary:$('manage-secondary')?.value ?? ''},'Installation setup saved.');
   const target=$('setup-drives');
