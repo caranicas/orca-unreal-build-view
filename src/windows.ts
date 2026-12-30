@@ -1,6 +1,6 @@
 import { execFile, spawn } from 'node:child_process'
 import { closeSync, existsSync, openSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import type { DiskCounter } from './drives.ts'
 import { externalProgress } from './progress.ts'
 import type { Engine, Job } from './protocol.ts'
@@ -12,36 +12,73 @@ const args = (script: string) => [
 const psString = (value: string) => "'" + value.replaceAll("'", "''") + "'"
 export const key = (path: string) => path.replaceAll('/', '\\').replace(/\\+$/, '').toLowerCase()
 
-export function secondaryRoot(): string {
-  return join(process.env.LOCALAPPDATA ?? '', 'Unreal Engine', 'UE_5.8-Secondary')
+function folders(parent: string, pattern: RegExp): string[] {
+  try {
+    return readdirSync(parent, { withFileTypes: true })
+      .filter(entry => entry.isDirectory() && pattern.test(entry.name))
+      .map(entry => join(parent, entry.name))
+  } catch { return [] }
 }
 
-export function installRoots(): string[] {
-  const primary = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Epic Games', 'UE_5.8')
-  const secondary = secondaryRoot()
-  const roots = new Map([[key(primary), primary]])
-  if (existsSync(secondary)) roots.set(key(secondary), secondary)
-  const manifest = join(process.env.ProgramData ?? 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')
-  try {
-    for (const item of JSON.parse(readFileSync(manifest, 'utf8')).InstallationList) {
-      if (/^UE_/.test(item.AppName) && typeof item.InstallLocation === 'string') {
-        roots.set(key(item.InstallLocation), item.InstallLocation)
-      }
-    }
-  } catch {
-    // The known local roots are also usable without a Launcher manifest.
+export function secondaryRoots(local = process.env.LOCALAPPDATA): string[] {
+  return local ? folders(join(local, 'Unreal Engine'), /^UE_\d+\.\d+-Secondary$/i) : []
+}
+
+function optionalFile(path: string): string {
+  try { return readFileSync(path, 'utf8').replace(/^\uFEFF/, '') }
+  catch { return '' }
+}
+
+function parseJson(text: string) {
+  try { return JSON.parse(text) }
+  catch { return undefined }
+}
+
+type CustomEngine = { root: string; identifiers: string[] }
+export function customEngines(local = process.env.LOCALAPPDATA): CustomEngine[] {
+  if (!local) return []
+  const items = parseJson(optionalFile(join(local, 'com.epicgames.eglv2', 'ue', 'custom-engines.json')))
+  if (!Array.isArray(items)) return []
+  return items.flatMap(item => {
+    const root = typeof item === 'string' ? item : item?.dir ?? item?.path ?? item?.root ?? item?.enginePath ?? item?.installLocation
+    if (typeof root !== 'string' || !isAbsolute(root)) return []
+    const identifiers = [item.id, item.identifier, item.name, item.installationId].filter(id => typeof id === 'string' && id)
+    return [{ root, identifiers }]
+  })
+}
+
+export function installRoots(env = process.env, custom = customEngines(env.LOCALAPPDATA)): string[] {
+  const roots = new Map<string, string>()
+  const add = (root: unknown) => {
+    if (typeof root === 'string' && isAbsolute(root) && !roots.has(key(root))) roots.set(key(root), root)
   }
-  const epic = join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Epic Games')
-  try {
-    for (const folder of readdirSync(epic, { withFileTypes: true })) {
-      if (folder.isDirectory() && /^UE_/.test(folder.name)) {
-        const root = join(epic, folder.name)
-        roots.set(key(root), root)
-      }
+  // Resolve updates before filtering. A cancellation or move must also supersede an older complete record.
+  const latest = new Map<string, string>()
+  const recorded = new Set<string>()
+  if (env.LOCALAPPDATA) {
+    const log = optionalFile(join(env.LOCALAPPDATA, 'com.epicgames.eglv2', 'installations.jsonl'))
+    for (const line of log.split(/\r?\n/)) {
+      if (!line.trim()) continue
+      const item = parseJson(line)
+      if (typeof item?.installationId !== 'string' || !item.installationId) continue
+      latest.delete(item.installationId)
+      if (item.namespace !== 'ue' || typeof item.artifactId !== 'string' || !item.artifactId.startsWith('UE_') ||
+          typeof item.dir !== 'string') continue
+      recorded.add(key(item.dir))
+      if (item.complete === true) latest.set(item.installationId, item.dir)
     }
-  } catch {
-    // A Launcher install is optional.
   }
+  for (const root of latest.values()) add(root)
+  for (const item of custom) add(item.root)
+
+  const fallback = (root: string) => { if (typeof root === 'string' && !recorded.has(key(root))) add(root) }
+  const manifest = join(env.ProgramData ?? 'C:\\ProgramData', 'Epic', 'UnrealEngineLauncher', 'LauncherInstalled.dat')
+  const legacy = parseJson(optionalFile(manifest))?.InstallationList
+  if (Array.isArray(legacy)) {
+    for (const item of legacy) if (/^UE_/.test(item?.AppName)) fallback(item.InstallLocation)
+  }
+  folders(join(env.ProgramFiles ?? 'C:\\Program Files', 'Epic Games'), /^UE_/i).forEach(fallback)
+  secondaryRoots(env.LOCALAPPDATA).forEach(fallback)
   return [...roots.values()]
 }
 
@@ -86,12 +123,15 @@ ConvertTo-Json -InputObject @{ processes = @($rows); disks = $disks } -Compress 
 
 export const processes = async (): Promise<Process[]> => (await sample(false)).processes
 
-export function canBuild(root: string): boolean {
-  try {
-    const version = JSON.parse(readFileSync(join(root, 'Engine/Build/Build.version'), 'utf8').replace(/^\uFEFF/, ''))
-    return version.MajorVersion === 5 && version.MinorVersion === 8
-  } catch { return false }
+export function engineVersion(root: string): string | undefined {
+  const version = parseJson(optionalFile(join(root, 'Engine/Build/Build.version')))
+  if (!Number.isSafeInteger(version?.MajorVersion) || version.MajorVersion <= 0 ||
+      !Number.isSafeInteger(version.MinorVersion) || version.MinorVersion < 0) return undefined
+  const release = version.MajorVersion + '.' + version.MinorVersion
+  return Number.isSafeInteger(version.PatchVersion) && version.PatchVersion >= 0 ? release + '.' + version.PatchVersion : release
 }
+
+export const canBuild = (root: string) => !!engineVersion(root)
 
 export const endpointsReady = (root: string) => [
   'Engine/Build/BatchFiles/Build.bat',
@@ -111,7 +151,7 @@ export function workspaceFromCommand(command: string): string | undefined {
   const path = (project ?? positional)?.slice(1).find(Boolean)
   return path && /^[a-z]:[\\/]/i.test(path) ? dirname(path) : undefined
 }
-export function engines(roots: string[], rows: Process[]): Engine[] {
+export function engines(roots: string[], rows: Process[], custom = customEngines()): Engine[] {
   return roots.map(root => {
     const byPid = new Map(rows.map(row => [row.ProcessId, row]))
     const prefix = key(root) + '\\'
@@ -146,7 +186,9 @@ export function engines(roots: string[], rows: Process[]): Engine[] {
         ...(progress ? { progress } : {})
       }
     })
-    return { root, ready: endpointsReady(root), canBuild: canBuild(root), activity }
+    const version = engineVersion(root)
+    const identifiers = custom.filter(entry => key(entry.root) === key(root)).flatMap(entry => entry.identifiers)
+    return { root, ready: endpointsReady(root), canBuild: !!version, version, identifiers, activity }
   })
 }
 

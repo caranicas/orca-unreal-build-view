@@ -2,7 +2,7 @@ export type BuildProgress = { message: string; completed?: number; total?: numbe
 export type SortMode = 'manual' | 'shortest' | 'longest'
 export type Setup = { source: string; managedRoot: string }
 export type Volume = { drive: string; free: number; total: number }
-export type ManagedEngine = { id: string; root: string; state: 'copying' | 'ready' | 'removing' | 'failed'; detail?: string }
+export type ManagedEngine = { id: string; root: string; state: 'copying' | 'ready' | 'removing' | 'failed'; detail?: string; identifiers?: string[] }
 export type EnqueueInput = {
   project: string
   tests: boolean
@@ -38,6 +38,8 @@ export type Job = {
 }
 export type Engine = {
   root: string
+  version?: string
+  identifiers: string[]
   ready: boolean
   canBuild: boolean
   managed?: ManagedEngine
@@ -63,7 +65,7 @@ declare module 'orca' {
     'build.move': { input: { id: string; move: 'remove' }; output: Snapshot }
     'build.sort': { input: { mode: SortMode }; output: Snapshot }
     'build.pause': { input: { paused: boolean }; output: Snapshot }
-    'build.setup': { input: Setup & { registerSecondary?: boolean }; output: Snapshot }
+    'build.setup': { input: Setup & { registerSecondary?: string }; output: Snapshot }
     'build.volumes': { output: Volume[] }
     'build.preview': { input: { root: string }; output: { root:string; drive:string; free:number; total:number; estimated:number } }
     'build.install': { input: { root: string }; output: Snapshot }
